@@ -5193,6 +5193,12 @@ window.addEventListener('online', sync);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
 })();
+/* BarPOS: ficha maandishi ya sync kwenye login */
+(function () {
+  const css = document.createElement('style');
+  css.textContent = '#s5Status{display:none !important}';
+  document.head.appendChild(css);
+})();
 </script>
 </body>
 </html>
