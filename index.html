@@ -457,7 +457,7 @@ html,body{height:auto !important;overflow:visible !important;background:#fff !im
 <div id="toasts"></div>
 <div id="printArea" class="print-area"></div>
 <script>
-/* BarPOS: kinga ya hifadhi (iwe script ya KWANZA, ndani ya <head>) */
+/* BarPOS: hifadhi v2 yenye IndexedDB (iwe script ya KWANZA, ndani ya <head>) */
 (function () {
 'use strict';
 
@@ -469,7 +469,16 @@ catch (e) { reason = e.name; }
 const MARK = 'BARPOS:';
 let mem = {};
 try { if (window.name.startsWith(MARK)) mem = JSON.parse(window.name.slice(MARK.length)); } catch (e) { mem = {}; }
-const keep = () => { window.name = MARK + JSON.stringify(mem); };
+const fresh = !window.name.startsWith(MARK); // tab mpya
+let ready = !fresh, db = null;
+
+// Hifadhi ya pili ya kudumu: IndexedDB
+function save() {
+  if (!db || !ready) return;
+  try { db.transaction('kv', 'readwrite').objectStore('kv').put(JSON.stringify(mem), 'mem'); }
+  catch (e) { reason = e.name; warn(true); }
+}
+const keep = () => { window.name = MARK + JSON.stringify(mem); save(); };
 const has = k => Object.prototype.hasOwnProperty.call(mem, k);
 
 const store = {
@@ -497,10 +506,11 @@ const store = {
     try { if (disk) disk.removeItem(k); } catch (e) { reason = e.name; }
   }
 };
+let shown = false;
 Object.defineProperty(window, 'localStorage', { configurable: true, value: store });
 
-let shown = false;
-function warn() {
+function warn(lost) {
+  if (!lost && db) return; // IndexedDB inahifadhi, hakuna tatizo
   if (shown) return;
   shown = true;
   const show = () => {
@@ -513,7 +523,26 @@ function warn() {
   };
   if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
 }
-if (reason) warn();
+if (fresh) window.name = MARK + JSON.stringify(mem);
+function fail(e) { reason = reason || (e && e.name) || 'blocked'; ready = true; if (Object.keys(mem).length || !disk) warn(true); }
+try {
+  const open = indexedDB.open('barpos-store', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('kv');
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    db = open.result;
+    const get = db.transaction('kv').objectStore('kv').get('mem');
+    get.onsuccess = () => {
+      const saved = get.result ? JSON.parse(get.result) : {};
+      ready = true;
+      if (fresh && Object.keys(saved).length) {
+        mem = saved;
+        window.name = MARK + JSON.stringify(mem);
+        location.reload(); // app ianze upya ikiwa na data iliyohifadhiwa
+      } else save();
+    };
+  };
+} catch (e) { fail(e); }
 
 })();
 const $  = (s, r = document) => r.querySelector(s);
