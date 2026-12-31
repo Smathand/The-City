@@ -5070,6 +5070,8 @@ window.addEventListener('online', sync);
 
 const SB_URL = 'https://witsnjuphmeoviolilss.supabase.co';
 const SB_KEY = 'sb_publishable_-wPJzVzpJaREq5be0coqug_Hp0C6ZC9';
+const EMAIL = 'thecity@example.com';
+const PASSWORD = 'WEKA_PASSWORD_HAPA'; // password ya user huyo kwenye Supabase
 const KEY = 'barpos.account', OLD = 'barpos.sync';
 const KINDS = ['users', 'products', 'tables', 'orders', 'expenses'];
 const SHARED = ['barName', 'branch', 'address', 'phone', 'email', 'taxNo', 'currency', 'decimals',
@@ -5217,39 +5219,46 @@ async function sync() {
   } catch (e) {
     problem = String(e.message || e);
     console.warn('Sync', problem);
+    if (e.status === 400 || e.status === 401) cfg.session = null; // ingia upya
   }
   busy = false;
   refresh();
   status();
 }
 
-/* ---------- Kuingia kwenye akaunti (mara moja kwa kifaa) ---------- */
-function setup() {
-  modal(
-    '<label class="field"><span>Email</span><input class="input" id="acEmail" type="email" autocomplete="username"></label>' +
-    '<label class="field"><span>Password</span><input class="input" id="acPass" type="password" autocomplete="current-password"></label>' +
-    '<div class="modal-foot"><button class="btn primary block" data-act="acLogin">Ingia</button></div>',
-    { title: 'Ingia kwenye akaunti ya biashara' });
+/* ---------- Kujiunganisha chenyewe ---------- */
+let connecting = false, declined = false;
+async function connect() {
+  if (connecting || declined || cfg.session || APP.user || !navigator.onLine) return;
+  connecting = true;
+  try { await join(); } finally { connecting = false; }
 }
 
-async function connect() {
-  const email = $('#acEmail').value.trim().toLowerCase(), password = $('#acPass').value;
-  if (!email || !password) return toast(t('required'), 'error');
+async function join() {
+  const email = EMAIL;
   let session, role, rows;
   try {
-    session = await auth('password', { email, password });
+    session = await auth('password', { email, password: PASSWORD });
     role = await rpc('barpos_me', {}, session);
-    if (!role) return toast('Akaunti hii haijaruhusiwa (angalia SQL ya barpos_members)', 'error');
+    if (!role) throw new Error('Run SQL ya barpos_me');
     rows = await fetchRows(session, 0);
-  } catch (e) { console.warn(e); return toast('Imeshindikana: ' + e.message.slice(0, 90), 'error'); }
+  } catch (e) {
+    if (problem !== e.message) toast('Sync: ' + e.message.slice(0, 90), 'error');
+    problem = e.message;
+    return;
+  }
+  problem = '';
 
   const mode = role === 'owner' ? 'owner' : 'sales';
   if (cfg.email === email) {
     cfg.session = session; cfg.mode = mode;
   } else {
     const hasData = rows.some(r => r.kind === 'users' && !r.deleted);
-    if (!hasData && (mode === 'owner' || !confirm(
-      'Mtandaoni bado hakuna data. Bonyeza OK TU kama hiki ni KIFAA KIKUU chenye data halisi.'))) return;
+    if (!hasData && !confirm(
+      'Mtandaoni bado hakuna data. Bonyeza OK TU kama hiki ni KIFAA KIKUU chenye data halisi.')) {
+      declined = true;
+      return;
+    }
     cfg = { email, mode, session, sent: {}, since: 0, device: uid('').slice(-3).toUpperCase() };
     if (hasData) {
       write(STORE_KEY + '.backup', DB);
@@ -5280,23 +5289,15 @@ seedDatabase = function () {
 const baseLogin = renderLogin;
 renderLogin = function () {
   baseLogin();
-  const btn = $('#login [data-act="sySetup"], #login [data-act="acSetup"]');
-  if (!btn) return;
-  btn.dataset.act = 'acSetup';
-  btn.textContent = !cfg.session ? '☁ Ingia kwenye akaunti' : problem ? '☁ Sync ⚠' : '☁ ' + cfg.email;
+  const btn = $('#login [data-act="sySetup"]');
+  if (btn) btn.remove();
 };
 
-window.addEventListener('click', e => {
-  const el = e.target.closest && e.target.closest('[data-act]');
-  if (!el) return;
-  if (el.dataset.act === 'acSetup') { e.stopImmediatePropagation(); setup(); }
-  else if (el.dataset.act === 'acLogin') { e.stopImmediatePropagation(); connect(); }
-}, true);
-
+const tick = () => (cfg.session ? sync() : connect());
 renderLogin();
-if (cfg.session) sync(); else setup();
-setInterval(sync, 10000);
-window.addEventListener('online', sync);
+tick();
+setInterval(tick, 10000);
+window.addEventListener('online', tick);
 
 })();
 </script>
