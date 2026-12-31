@@ -5064,6 +5064,241 @@ setInterval(sync, 10000);
 window.addEventListener('online', sync);
 
 })();
+/* BarPOS: akaunti moja, data kwenye kifaa chochote (weka mwisho kabisa) */
+(function () {
+'use strict';
+
+const SB_URL = 'https://witsnjuphmeoviolilss.supabase.co';
+const SB_KEY = 'sb_publishable_-wPJzVzpJaREq5be0coqug_Hp0C6ZC9';
+const KEY = 'barpos.account', OLD = 'barpos.sync';
+const KINDS = ['users', 'products', 'tables', 'orders', 'expenses'];
+const SHARED = ['barName', 'branch', 'address', 'phone', 'email', 'taxNo', 'currency', 'decimals',
+  'taxRate', 'taxInclusive', 'serviceCharge', 'footer'];
+const read = k => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch (e) { return {}; } };
+const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+// Zima sync ya zamani ya msimbo wa siri
+const old = read(OLD);
+if (old.url || old.mode) { localStorage.removeItem(OLD); location.reload(); return; }
+
+let cfg = read(KEY), busy = false, problem = '', last = 0, stale = false;
+
+// Maandishi yenye mpangilio mmoja wa keys, kwa kulinganisha
+const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+  : v && typeof v === 'object' ? '{' + Object.keys(v).sort().filter(k => v[k] !== undefined)
+      .map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}'
+  : JSON.stringify(v);
+const hash = v => { const s = stable(v); let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return s.length + ':' + h; };
+const shared = () => Object.fromEntries(SHARED.map(k => [k, DB.settings[k]]));
+
+async function auth(type, body) {
+  const res = await fetch(SB_URL + '/auth/v1/token?grant_type=' + type, { method: 'POST',
+    headers: { apikey: SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw Object.assign(new Error(data.msg || data.error_description || 'HTTP ' + res.status), { status: res.status });
+  return { access: data.access_token, refresh: data.refresh_token,
+    until: Date.now() + (data.expires_in - 60) * 1000 };
+}
+
+async function rpc(name, body, session) {
+  const res = await fetch(SB_URL + '/rest/v1/rpc/' + name, { method: 'POST',
+    headers: { apikey: SB_KEY, Authorization: 'Bearer ' + session.access, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (await res.text()).slice(0, 150));
+  return res.json();
+}
+
+async function fetchRows(session, since) {
+  const all = [];
+  for (;;) {
+    const rows = await rpc('barpos_pull', { p_since: since }, session);
+    all.push(...rows);
+    if (rows.length < 500) return all;
+    since = rows[rows.length - 1].seq;
+  }
+}
+
+function apply(rows) {
+  let changed = false;
+  rows.forEach(r => {
+    const k = r.kind + '|' + r.id;
+    cfg.since = r.seq;
+    const list = KINDS.includes(r.kind) ? DB[r.kind] : null;
+    if (!list && r.kind !== 'settings') return;
+    const i = list ? list.findIndex(x => x.id === r.id) : 0;
+    const mine = list ? list[i] : shared();
+    // Mabadiliko ya hapa ambayo hayajatumwa yanabaki
+    if (cfg.mode !== 'owner' && mine && cfg.sent[k] && hash(mine) !== cfg.sent[k]) return;
+    if (r.deleted) {
+      if (i >= 0) { list.splice(i, 1); changed = true; }
+      delete cfg.sent[k];
+      return;
+    }
+    if (!list) {
+      const before = hash(shared());
+      Object.assign(DB.settings, r.data);
+      cfg.sent[k] = hash(shared());
+      if (before !== cfg.sent[k]) changed = true;
+    } else {
+      if (!mine || hash(mine) !== hash(r.data)) {
+        if (mine) list[i] = r.data; else list.push(r.data);
+        changed = true;
+      }
+      cfg.sent[k] = hash(r.data);
+    }
+  });
+  if (changed) {
+    DB.orders.sort((a, b) => b.createdAt - a.createdAt);
+    DB.expenses.sort((a, b) => b.at - a.at);
+    // Namba ya tiketi iendelee kutoka kubwa iliyopo
+    DB.orders.forEach(o => {
+      const n = parseInt(String(o.token).slice((DB.settings.tokenPrefix || '').length), 10);
+      if (n > DB.settings.tokenSeq) DB.settings.tokenSeq = n;
+    });
+    saveDB();
+  }
+  return changed;
+}
+
+async function push() {
+  const now = [['settings', 'main', shared()]];
+  KINDS.forEach(kind => DB[kind].forEach(x => now.push([kind, x.id, x])));
+  const seen = new Set(), rows = [];
+  now.forEach(([kind, id, data]) => {
+    const k = kind + '|' + id, h = hash(data);
+    seen.add(k);
+    if (cfg.sent[k] !== h) rows.push({ kind, id, data, h });
+  });
+  Object.keys(cfg.sent).forEach(k => {
+    const [kind, id] = k.split('|');
+    if (kind !== 'orders' && kind !== 'settings' && !seen.has(k)) rows.push({ kind, id, deleted: true });
+  });
+  for (let i = 0; i < rows.length; i += 200) {
+    const part = rows.slice(i, i + 200);
+    await rpc('barpos_push', { p_rows: part.map(({ h, ...row }) => row) }, cfg.session);
+    part.forEach(r => {
+      if (r.deleted) delete cfg.sent[r.kind + '|' + r.id]; else cfg.sent[r.kind + '|' + r.id] = r.h;
+    });
+    write(KEY, cfg);
+  }
+}
+
+function refresh() {
+  if (!stale || $('#modalRoot').classList.contains('open') ||
+      /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  stale = false;
+  if (APP.user) {
+    APP.user = DB.users.find(u => u.id === APP.user.id) || APP.user;
+    render();
+  } else if (!APP.loginUser) renderLogin();
+}
+
+function status() {
+  const el = $('#netTxt');
+  if (!el || !cfg.session || !navigator.onLine) return;
+  el.textContent = problem ? 'Sync ⚠' : last ? 'Sync ' + fmtT(last) : 'Sync…';
+  $('#netPill').title = problem;
+}
+
+async function sync() {
+  if (busy || !cfg.session || !navigator.onLine) return;
+  busy = true;
+  try {
+    if (Date.now() > cfg.session.until) {
+      cfg.session = await auth('refresh_token', { refresh_token: cfg.session.refresh });
+      write(KEY, cfg);
+    }
+    if (apply(await fetchRows(cfg.session, cfg.since || 0))) stale = true;
+    write(KEY, cfg);
+    if (cfg.mode !== 'owner') await push();
+    last = Date.now(); problem = '';
+  } catch (e) {
+    problem = String(e.message || e);
+    console.warn('Sync', problem);
+  }
+  busy = false;
+  refresh();
+  status();
+}
+
+/* ---------- Kuingia kwenye akaunti (mara moja kwa kifaa) ---------- */
+function setup() {
+  modal(
+    '<label class="field"><span>Email</span><input class="input" id="acEmail" type="email" autocomplete="username"></label>' +
+    '<label class="field"><span>Password</span><input class="input" id="acPass" type="password" autocomplete="current-password"></label>' +
+    '<div class="modal-foot"><button class="btn primary block" data-act="acLogin">Ingia</button></div>',
+    { title: 'Ingia kwenye akaunti ya biashara' });
+}
+
+async function connect() {
+  const email = $('#acEmail').value.trim().toLowerCase(), password = $('#acPass').value;
+  if (!email || !password) return toast(t('required'), 'error');
+  let session, role, rows;
+  try {
+    session = await auth('password', { email, password });
+    role = await rpc('barpos_me', {}, session);
+    if (!role) return toast('Akaunti hii haijaruhusiwa (angalia SQL ya barpos_members)', 'error');
+    rows = await fetchRows(session, 0);
+  } catch (e) { console.warn(e); return toast('Imeshindikana: ' + e.message.slice(0, 90), 'error'); }
+
+  const mode = role === 'owner' ? 'owner' : 'sales';
+  if (cfg.email === email) {
+    cfg.session = session; cfg.mode = mode;
+  } else {
+    const hasData = rows.some(r => r.kind === 'users' && !r.deleted);
+    if (!hasData && (mode === 'owner' || !confirm(
+      'Mtandaoni bado hakuna data. Bonyeza OK TU kama hiki ni KIFAA KIKUU chenye data halisi.'))) return;
+    cfg = { email, mode, session, sent: {}, since: 0, device: uid('').slice(-3).toUpperCase() };
+    if (hasData) {
+      write(STORE_KEY + '.backup', DB);
+      DB.users = DB.users.filter(u => u.role === 'Owner');
+      ['products', 'tables', 'orders', 'expenses', 'payments', 'stockMoves'].forEach(k => { DB[k] = []; });
+      apply(rows);
+      saveDB();
+    }
+  }
+  write(KEY, cfg);
+  await sync();
+  if (problem) return toast(problem, 'error');
+  location.reload();
+}
+
+// Tiketi za vifaa viwili zisigongane
+const baseToken = nextToken;
+nextToken = () => baseToken() + (cfg.device ? '-' + cfg.device : '');
+
+// Reset Demo inakata muunganisho, ili isifute data ya mtandaoni
+const baseSeed = seedDatabase;
+seedDatabase = function () {
+  cfg = {};
+  localStorage.removeItem(KEY);
+  return baseSeed();
+};
+
+const baseLogin = renderLogin;
+renderLogin = function () {
+  baseLogin();
+  const btn = $('#login [data-act="sySetup"], #login [data-act="acSetup"]');
+  if (!btn) return;
+  btn.dataset.act = 'acSetup';
+  btn.textContent = !cfg.session ? '☁ Ingia kwenye akaunti' : problem ? '☁ Sync ⚠' : '☁ ' + cfg.email;
+};
+
+window.addEventListener('click', e => {
+  const el = e.target.closest && e.target.closest('[data-act]');
+  if (!el) return;
+  if (el.dataset.act === 'acSetup') { e.stopImmediatePropagation(); setup(); }
+  else if (el.dataset.act === 'acLogin') { e.stopImmediatePropagation(); connect(); }
+}, true);
+
+renderLogin();
+if (cfg.session) sync(); else setup();
+setInterval(sync, 10000);
+window.addEventListener('online', sync);
+
+})();
 </script>
 </body>
 </html>
