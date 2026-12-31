@@ -457,7 +457,65 @@ html,body{height:auto !important;overflow:visible !important;background:#fff !im
 <div id="toasts"></div>
 <div id="printArea" class="print-area"></div>
 <script>
+/* BarPOS: kinga ya hifadhi (iwe script ya KWANZA, ndani ya <head>) */
+(function () {
 'use strict';
+
+let disk = null, reason = '';
+try { disk = window.localStorage; disk.setItem('barpos.test', '1'); disk.removeItem('barpos.test'); }
+catch (e) { reason = e.name; }
+
+// Kisichoingia kwenye diski kinabaki kwenye tab hii, hata baada ya refresh
+const MARK = 'BARPOS:';
+let mem = {};
+try { if (window.name.startsWith(MARK)) mem = JSON.parse(window.name.slice(MARK.length)); } catch (e) { mem = {}; }
+const keep = () => { window.name = MARK + JSON.stringify(mem); };
+const has = k => Object.prototype.hasOwnProperty.call(mem, k);
+
+const store = {
+  getItem(k) {
+    if (has(k)) return mem[k];
+    try { return disk ? disk.getItem(k) : null; } catch (e) { return null; }
+  },
+  setItem(k, v) {
+    v = String(v);
+    try {
+      if (!disk) throw new Error();
+      try { disk.setItem(k, v); }
+      catch (e) { disk.removeItem('barpos.v4.backup'); disk.setItem(k, v); } // toa nakala ya ziada
+      if (has(k)) { delete mem[k]; keep(); }
+    } catch (e) {
+      reason = reason || e.name;
+      mem[k] = v;
+      keep();
+      warn();
+    }
+  },
+  removeItem(k) {
+    delete mem[k];
+    keep();
+    try { if (disk) disk.removeItem(k); } catch (e) { reason = e.name; }
+  }
+};
+Object.defineProperty(window, 'localStorage', { configurable: true, value: store });
+
+let shown = false;
+function warn() {
+  if (shown) return;
+  shown = true;
+  const show = () => {
+    const bar = document.createElement('div');
+    bar.textContent = 'Browser haihifadhi data (' + (reason || 'blocked') + '). Usifunge tab hii.  ✕';
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:999;padding:8px;text-align:center;' +
+      'background:#f5a524;color:#241703;font:700 13px system-ui;cursor:pointer';
+    bar.onclick = () => bar.remove();
+    document.body.appendChild(bar);
+  };
+  if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+}
+if (reason) warn();
+
+})();
 const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
