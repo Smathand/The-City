@@ -4845,6 +4845,225 @@ phone.addEventListener && phone.addEventListener('change', () => (APP.user ? ren
 update();
 
 })();
+/* BarPOS: sync ya vifaa vingi (weka mwisho kabisa) */
+(function () {
+'use strict';
+
+const SB_URL = 'https://witsnjuphmeoviolilss.supabase.co';
+const SB_KEY = 'sb_publishable_-wPJzVzpJaREq5be0coqug_Hp0C6ZC9';
+const KEY = 'barpos.sync2', OLD = 'barpos.sync';
+const KINDS = ['users', 'products', 'tables', 'orders', 'expenses'];
+const SHARED = ['barName', 'branch', 'address', 'phone', 'email', 'taxNo', 'currency', 'decimals',
+  'taxRate', 'taxInclusive', 'serviceCharge', 'footer'];
+const read = k => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch (e) { return {}; } };
+const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+// Hamisha muunganisho wa zamani, ili sync ya zamani isiendelee kufanya kazi
+const old = read(OLD);
+if (old.url) {
+  write(KEY, { mode: old.mode, code: old.code, sent: old.sent || {}, since: 0, device: uid('').slice(-3).toUpperCase() });
+  if (old.mode === 'owner') write(OLD, { mode: 'owner' }); else localStorage.removeItem(OLD);
+  location.reload();
+  return;
+}
+
+let cfg = read(KEY), busy = false, problem = '', last = 0, stale = false;
+
+// Maandishi yenye mpangilio mmoja wa keys, kwa kulinganisha
+const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+  : v && typeof v === 'object' ? '{' + Object.keys(v).sort().filter(k => v[k] !== undefined)
+      .map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}'
+  : JSON.stringify(v);
+const hash = v => { const s = stable(v); let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return s.length + ':' + h; };
+const shared = () => Object.fromEntries(SHARED.map(k => [k, DB.settings[k]]));
+
+async function rpc(name, body) {
+  const res = await fetch(SB_URL + '/rest/v1/rpc/' + name, { method: 'POST',
+    headers: { apikey: SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (await res.text()).slice(0, 150));
+  return res.json();
+}
+
+async function fetchRows(code, since) {
+  const all = [];
+  for (;;) {
+    const rows = await rpc('barpos_pull', { p_code: code, p_since: since });
+    all.push(...rows);
+    if (rows.length < 500) return all;
+    since = rows[rows.length - 1].seq;
+  }
+}
+
+function apply(rows) {
+  let changed = false;
+  rows.forEach(r => {
+    const k = r.kind + '|' + r.id;
+    cfg.since = r.seq;
+    const list = KINDS.includes(r.kind) ? DB[r.kind] : null;
+    if (!list && r.kind !== 'settings') return;
+    const i = list ? list.findIndex(x => x.id === r.id) : 0;
+    const mine = list ? list[i] : shared();
+    // Mabadiliko ya hapa ambayo hayajatumwa yanabaki
+    if (cfg.mode !== 'owner' && mine && cfg.sent[k] && hash(mine) !== cfg.sent[k]) return;
+    if (r.deleted) {
+      if (i >= 0) { list.splice(i, 1); changed = true; }
+      delete cfg.sent[k];
+      return;
+    }
+    if (!list) {
+      const before = hash(shared());
+      Object.assign(DB.settings, r.data);
+      cfg.sent[k] = hash(shared());
+      if (before !== cfg.sent[k]) changed = true;
+    } else {
+      if (!mine || hash(mine) !== hash(r.data)) {
+        if (mine) list[i] = r.data; else list.push(r.data);
+        changed = true;
+      }
+      cfg.sent[k] = hash(r.data);
+    }
+  });
+  if (changed) {
+    DB.orders.sort((a, b) => b.createdAt - a.createdAt);
+    DB.expenses.sort((a, b) => b.at - a.at);
+    // Namba ya tiketi iendelee kutoka kubwa iliyopo
+    DB.orders.forEach(o => {
+      const n = parseInt(String(o.token).slice((DB.settings.tokenPrefix || '').length), 10);
+      if (n > DB.settings.tokenSeq) DB.settings.tokenSeq = n;
+    });
+    saveDB();
+  }
+  return changed;
+}
+
+async function push() {
+  const now = [['settings', 'main', shared()]];
+  KINDS.forEach(kind => DB[kind].forEach(x => now.push([kind, x.id, x])));
+  const seen = new Set(), rows = [];
+  now.forEach(([kind, id, data]) => {
+    const k = kind + '|' + id, h = hash(data);
+    seen.add(k);
+    if (cfg.sent[k] !== h) rows.push({ kind, id, data, h });
+  });
+  Object.keys(cfg.sent).forEach(k => {
+    const [kind, id] = k.split('|');
+    if (kind !== 'orders' && kind !== 'settings' && !seen.has(k)) rows.push({ kind, id, deleted: true });
+  });
+  for (let i = 0; i < rows.length; i += 200) {
+    const part = rows.slice(i, i + 200);
+    await rpc('barpos_push', { p_code: cfg.code, p_rows: part.map(({ h, ...row }) => row) });
+    part.forEach(r => {
+      if (r.deleted) delete cfg.sent[r.kind + '|' + r.id]; else cfg.sent[r.kind + '|' + r.id] = r.h;
+    });
+    write(KEY, cfg);
+  }
+}
+
+function refresh() {
+  if (!stale || $('#modalRoot').classList.contains('open') ||
+      /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  stale = false;
+  if (APP.user) {
+    APP.user = DB.users.find(u => u.id === APP.user.id) || APP.user;
+    render();
+  } else if (!APP.loginUser) renderLogin();
+}
+
+function status() {
+  const el = $('#netTxt');
+  if (!el || !cfg.code || !navigator.onLine) return;
+  el.textContent = problem ? 'Sync ⚠' : last ? 'Sync ' + fmtT(last) : 'Sync…';
+  $('#netPill').title = problem;
+}
+
+async function sync() {
+  if (busy || !cfg.code || !navigator.onLine) return;
+  busy = true;
+  try {
+    if (apply(await fetchRows(cfg.code, cfg.since || 0))) stale = true;
+    write(KEY, cfg);
+    if (cfg.mode !== 'owner') await push();
+    last = Date.now(); problem = '';
+  } catch (e) {
+    problem = String(e.message || e);
+    console.warn('Sync', problem);
+  }
+  busy = false;
+  refresh();
+  status();
+}
+
+/* ---------- Kuunganisha kifaa (mara moja) ---------- */
+function setup() {
+  modal(
+    '<label class="field"><span>Aina ya kifaa</span><select class="input" id="s2Mode">' +
+    '<option value="sales">Kifaa cha mauzo / wafanyakazi</option><option value="owner">Mmiliki (kuona tu)</option></select></label>' +
+    '<label class="field"><span>Msimbo wa siri</span><input class="input" id="s2Code" type="password" autocomplete="off"></label>' +
+    '<div class="modal-foot"><button class="btn primary" data-act="s2Save">Unganisha</button></div>',
+    { title: 'Unganisha kifaa' });
+}
+
+async function connect() {
+  const mode = $('#s2Mode').value, code = $('#s2Code').value.trim();
+  if (!code) return toast(t('required'), 'error');
+  let rows;
+  try { rows = await fetchRows(code, 0); }
+  catch (e) { console.warn(e); return toast('Imeshindikana. Kagua msimbo, intaneti na SQL.', 'error'); }
+  const hasData = rows.some(r => r.kind === 'users' && !r.deleted);
+  if (!hasData && (rows.length || mode === 'owner')) {
+    return toast('Sasisha kifaa kikuu kwanza, kisha jaribu tena', 'warn');
+  }
+  if (hasData && !confirm('Data ya kifaa hiki itabadilishwa na ya mtandaoni. Unaendelea?')) return;
+  cfg = { mode, code, sent: {}, since: 0, device: uid('').slice(-3).toUpperCase() };
+  if (hasData) {
+    write(STORE_KEY + '.backup', DB);
+    DB.users = DB.users.filter(u => u.role === 'Owner');
+    ['products', 'tables', 'orders', 'expenses', 'payments', 'stockMoves'].forEach(k => { DB[k] = []; });
+    apply(rows);
+    saveDB();
+  }
+  write(KEY, cfg);
+  if (mode === 'owner') write(OLD, { mode: 'owner' }); else localStorage.removeItem(OLD);
+  if (!hasData) await sync();
+  location.reload();
+}
+
+// Tiketi za vifaa viwili zisigongane
+const baseToken = nextToken;
+nextToken = () => baseToken() + (cfg.device ? '-' + cfg.device : '');
+
+// Reset Demo inakata muunganisho, ili isifute data ya mtandaoni
+const baseSeed = seedDatabase;
+seedDatabase = function () {
+  cfg = {};
+  localStorage.removeItem(KEY);
+  return baseSeed();
+};
+
+const baseLogin = renderLogin;
+renderLogin = function () {
+  baseLogin();
+  const btn = $('#login [data-act="sySetup"], #login [data-act="s2Setup"]');
+  if (!btn) return;
+  btn.dataset.act = 's2Setup';
+  if (cfg.code) btn.textContent = problem ? '☁ Sync ⚠' : '☁ Imeunganishwa';
+};
+
+window.addEventListener('click', e => {
+  const el = e.target.closest && e.target.closest('[data-act]');
+  if (!el) return;
+  if (el.dataset.act === 's2Setup') { e.stopImmediatePropagation(); setup(); }
+  else if (el.dataset.act === 's2Save') { e.stopImmediatePropagation(); connect(); }
+}, true);
+
+renderLogin();
+sync();
+setInterval(sync, 10000);
+window.addEventListener('online', sync);
+
+})();
 </script>
 </body>
 </html>
