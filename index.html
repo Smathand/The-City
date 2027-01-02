@@ -5199,6 +5199,189 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) sync
   css.textContent = '#s5Status{display:none !important}';
   document.head.appendChild(css);
 })();
+/* THE CITY: muonekano wa ndani baada ya login */
+(function () {
+  var style = document.createElement('style');
+  style.textContent = [
+    /* rangi kuu */
+    '#shell,#modalRoot{--bg:#f3f6f5;--panel:#fff;--panel2:#eef5f3;--line:#dfe9e6;--txt:#10231f;--muted:#536a65;--accent:#128C7E;--accent-d:#0e6f64;--accent-soft:rgba(18,140,126,.12);--cat-bg:#0e6f64;--cat-bg-d:#08473f}',
+    'html[data-theme="dark"] #shell,html[data-theme="dark"] #modalRoot{--bg:#0c1614;--panel:#142320;--panel2:#1a2d29;--line:#243c37;--txt:#e9f4f1;--muted:#9bb5af;--accent:#2fbfab}',
+    '#shell{background:var(--bg);color:var(--txt);font-family:"Segoe UI",system-ui,sans-serif}',
+
+    /* menyu ya pembeni */
+    '#shell .sidebar{background:linear-gradient(175deg,#0f5f55,#08352f);border:0;color:#fff}',
+    '#shell .sidebar .nav-item{color:#cbe8e2;border-radius:12px;padding:12px}',
+    '#shell .sidebar .nav-item:hover{background:rgba(255,255,255,.12);color:#fff}',
+    '#shell .sidebar .nav-item.active{background:#fff;color:#0b5a50}',
+    '#shell .sidebar .brand-txt p{color:#9fcac1}',
+    '#shell .brand-mark{background:#fff}',
+
+    /* juu */
+    '#shell .topbar{background:var(--panel);box-shadow:0 2px 12px rgba(8,53,47,.08)}',
+    '#shell .page-title{font-size:18px}',
+
+    /* vitufe */
+    '#shell .btn,#modalRoot .btn{border-radius:12px}',
+    '#shell .btn.primary,#modalRoot .btn.primary{background:#128C7E;border-color:#128C7E;color:#fff}',
+    '#shell [data-act="charge"],#shell [data-act="tabPay"]{background:#f2a51a;border-color:#f2a51a;color:#2b1c00}',
+
+    /* bidhaa na kikapu */
+    '#shell .prod,#shell .cat{border-radius:18px}',
+    '#shell .prod:hover{border-color:#128C7E;box-shadow:0 10px 24px rgba(18,140,126,.2)}',
+    '#shell .pos-right{border-radius:20px;box-shadow:0 10px 30px rgba(8,53,47,.12)}',
+    '#shell .cart-head{background:#0e6f64;color:#fff}',
+    '#shell .cart-head .cart-sub{color:#d3eee9}',
+    '#shell .cart-head .btn{background:rgba(255,255,255,.15);color:#fff;border-color:rgba(255,255,255,.4)}',
+
+    /* takwimu, meza, majedwali */
+    '#shell .kpi,#shell .card,#shell .tbl-wrap,#shell .tbl-card,#shell .kcol{border-radius:18px;box-shadow:0 6px 18px rgba(8,53,47,.07)}',
+    '#shell .kpi{border-top:4px solid #128C7E}',
+    '#shell table.tbl th{background:var(--panel2)}'
+  ].join('\n');
+  document.head.appendChild(style);
+})();
+/* THE CITY: rocket inazunguka juu ya data kwa sekunde 3 */
+(function () {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !Element.prototype.animate) return;
+
+  var TIME = 3000;  // muda (ms)
+  var LOOPS = 1.5;  // mizunguko
+
+  function fly() {
+    var ship = document.createElement('div');
+    ship.style.cssText = 'position:fixed;left:0;top:0;width:64px;height:64px;margin:-32px 0 0 -32px;z-index:1000;' +
+      'pointer-events:none;filter:drop-shadow(0 8px 10px rgba(8,53,47,.4))';
+    ship.innerHTML = '<svg viewBox="0 0 24 24" width="64" height="64">' +
+      '<path fill="#128C7E" d="M12 1c4 3 5 8 4 14H8C7 9 8 4 12 1z"/>' +
+      '<circle cx="12" cy="8" r="2.2" fill="#fff"/>' +
+      '<path fill="#0e6f64" d="M8 10l-4 7 4-1zM16 10l4 7-4-1z"/>' +
+      '<path fill="#f2a51a" d="M9.5 15.5h5L12 23z"/></svg>';
+    document.body.appendChild(ship);
+
+    var start = performance.now(), lastDot = 0;
+
+    function smoke(x, y) {
+      var d = document.createElement('i');
+      d.style.cssText = 'position:fixed;left:' + (x - 6) + 'px;top:' + (y - 6) + 'px;width:12px;height:12px;' +
+        'border-radius:50%;background:#f2a51a;z-index:999;pointer-events:none';
+      document.body.appendChild(d);
+      d.animate([{ opacity: .8, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.2)' }],
+        { duration: 500, fill: 'forwards' });
+      setTimeout(function () { d.remove(); }, 500);
+    }
+
+    (function frame(now) {
+      var p = Math.max(0, (now - start) / TIME);
+      if (p >= 1 || !APP.user) { ship.remove(); return; }
+      var rx = innerWidth * .38, ry = innerHeight * .32;
+      var a = -Math.PI / 2 + p * Math.PI * 2 * LOOPS;
+      var x = innerWidth / 2 + rx * Math.cos(a);
+      var y = innerHeight / 2 + ry * Math.sin(a);
+      var turn = Math.atan2(ry * Math.cos(a), -rx * Math.sin(a)) + Math.PI / 2;
+      ship.style.transform = 'translate(' + x + 'px,' + y + 'px) rotate(' + turn + 'rad)';
+      ship.style.opacity = Math.min(1, p * 8, (1 - p) * 6);
+      if (now - lastDot > 35) { lastDot = now; smoke(x, y); }
+      requestAnimationFrame(frame);
+    })(start);
+  }
+
+  // Data zinaingia moja moja wakati rocket inazunguka
+  function play() {
+    $$('#view .cat, #view .prod, #cartPanel').slice(0, 40).forEach(function (el, i) {
+      el.animate([{ opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 500, delay: i * 45, easing: 'ease-out', fill: 'backwards' });
+    });
+  }
+
+  var inside = false;
+  var oldRender = render;
+  render = function () {
+    oldRender();
+    if (!APP.user) { inside = false; return; }
+    if (!inside && APP.user.role !== 'Customer') { fly(); play(); }
+    inside = true;
+  };
+  var oldLogin = renderLogin;
+  renderLogin = function () { inside = false; oldLogin(); };
+})();
+/* THE CITY: bidhaa inaruka kwenda kwenye list */
+(function () {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !Element.prototype.animate) return;
+
+  function seen(el) {
+    if (!el) return null;
+    var r = el.getBoundingClientRect();
+    return r.width && r.top >= 0 && r.top < innerHeight - 20 ? r : null;
+  }
+
+  function jump(from, to, emoji, done) {
+    var x1 = from.left + from.width / 2, y1 = from.top + from.height / 2;
+    var x2 = to.left + Math.min(40, to.width / 2), y2 = to.top + to.height / 2;
+    var top = Math.max(30, Math.min(y1, y2) - 130);
+
+    var ball = document.createElement('div');
+    ball.textContent = emoji;
+    ball.style.cssText = 'position:fixed;left:0;top:0;width:60px;height:60px;margin:-30px 0 0 -30px;z-index:900;' +
+      'display:grid;place-items:center;font-size:32px;border-radius:50%;background:#fff;pointer-events:none;' +
+      'border:3px solid #e8b93c;box-shadow:0 10px 24px rgba(8,53,47,.35)';
+    document.body.appendChild(ball);
+
+    // Njia ya mkunjo (curve) kutoka kwenye bidhaa hadi kwenye list
+    var frames = [];
+    for (var i = 0; i <= 20; i++) {
+      var p = i / 20, q = 1 - p;
+      var x = q * q * x1 + 2 * q * p * ((x1 + x2) / 2) + p * p * x2;
+      var y = q * q * y1 + 2 * q * p * top + p * p * y2;
+      var s = p < 0.3 ? 1 + p : 1.3 - (p - 0.3) * 1.15;
+      frames.push({ transform: 'translate(' + x + 'px,' + y + 'px) scale(' + s + ') rotate(' + p * 360 + 'deg)' });
+    }
+    ball.animate(frames, { duration: 650, easing: 'cubic-bezier(.45,.05,.4,1)', fill: 'forwards' });
+    setTimeout(function () { ball.remove(); done(); }, 650);
+  }
+
+  function land(key) {
+    var i = APP.cart.findIndex(function (c) { return c.key === key; });
+    var btn = $('#cartPanel [data-act="rmItem"][data-i="' + i + '"]');
+    var row = btn && btn.closest('.ci');
+    if (row) {
+      row.animate([
+        { background: 'rgba(232,185,60,.55)', transform: 'scale(1.05)' },
+        { background: 'rgba(232,185,60,.3)', transform: 'scale(.98)', offset: 0.4 },
+        { background: 'transparent', transform: 'none' }
+      ], { duration: 700, easing: 'ease-out' });
+    }
+    [$('#sumTotal'), $('#appCart')].forEach(function (el) {
+      if (el) el.animate([{ scale: '1' }, { scale: '1.12' }, { scale: '1' }], { duration: 350 });
+    });
+  }
+
+  var oldAdd = addProductToCart;
+  addProductToCart = function (p, unit, qty) {
+    // Chukua mahali pa bidhaa kabla skrini haijajengwa upya
+    var card = $('#view .prod[data-id="' + p.id + '"]');
+    var from = seen(card);
+    var count = function () { return APP.cart.reduce(function (n, c) { return n + c.qty; }, 0); };
+    var before = count();
+
+    var result = oldAdd(p, unit, qty);
+    if (!from || count() === before) return result; // haikuongezwa (mfano stock imeisha)
+
+    var key = p.id + '|' + unit.id;
+    var i = APP.cart.findIndex(function (c) { return c.key === key; });
+    var btn = $('#cartPanel [data-act="rmItem"][data-i="' + i + '"]');
+    var row = btn && btn.closest('.ci');
+    if (row) {
+      var list = row.parentElement;
+      list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 40;
+    }
+    // Kwenye simu list iko chini, kwa hiyo inaruka kwenda kwenye kitufe cha Oda
+    var to = seen(row) || seen($('#appCart')) || seen($('#cartFab')) ||
+      { left: innerWidth / 2 - 20, top: innerHeight - 60, width: 40, height: 40 };
+
+    jump(from, to, p.emoji || '🍺', function () { land(key); });
+    return result;
+  };
+})();
 </script>
 </body>
 </html>
